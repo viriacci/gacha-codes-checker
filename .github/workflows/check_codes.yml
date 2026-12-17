@@ -9,7 +9,7 @@ on:
       game:
         description: Optional game key
         type: choice
-        options: ["all", "genshin", "zzz", "hsr", "wuwa", "nte"]
+        options: ["all", "genshin", "zzz", "hsr", "wuwa", "nte", "silver_palace"]
         default: all
       dry_run:
         description: Check without sending or saving

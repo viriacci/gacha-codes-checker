@@ -434,6 +434,7 @@ EMOJI = {
     "hsr": "🚀",
     "wuwa": "🌊",
     "nte": "🌌",
+    "silver_palace": "🔎",
 }
 
 
@@ -453,11 +454,93 @@ def expiry_date(value):
         return None
 
 
+def _silver_notes(code, text):
+    if code == "JPOOH" or re.search(r"Asia server|Other regions unconfirmed", text, re.I):
+        return "Serwer Azja; pozostałe regiony niepotwierdzone."
+    return None
+
+
+def _silver_rewards(items, note):
+    lines = ["• " + item.get_text(" ", strip=True) for item in items if item.get_text(strip=True)]
+    if note:
+        lines.insert(0, note)
+    return "\n".join(lines) or None
+
+
+def extract_silver_archive(html):
+    cards = BeautifulSoup(html, "html.parser").select(".tickets article[data-status]")
+    if not cards:
+        return None
+    results = []
+    for card in cards:
+        if card["data-status"] in {"expired", "upcoming", "soon", "closed"}:
+            continue
+        if card["data-status"] != "open":
+            return None
+        label = card.select_one("h2 code")
+        code = sanitize_code(label.get_text(strip=True)).upper() if label else ""
+        dates = card.select_one(".dates")
+        if not code or dates is None:
+            return None
+        text = dates.get_text(" ", strip=True)
+        match = re.search(r"Expires\s+(\d{1,2} [A-Za-z]{3} \d{4}),\s*(\d{2}:\d{2})\s+UTC([+-])(\d{1,2})(?::(\d{2}))?", text)
+        deadline = None
+        if match:
+            date, hour, sign, offset, minutes = match.groups()
+            try:
+                stamp = datetime.strptime(date + " " + hour, "%d %b %Y %H:%M")
+                delta = timedelta(hours=int(offset), minutes=int(minutes or "0"))
+                deadline = stamp.replace(tzinfo=timezone(delta if sign == "+" else -delta)).isoformat()
+            except ValueError:
+                return None
+        elif not re.search(r"no expiry|does not expire|permanent", text, re.I):
+            return None
+        results.append((code, _silver_rewards(card.select(".prizes li"), _silver_notes(code, text)), deadline))
+    return results
+
+
+def extract_silver_life(html):
+    cards = BeautifulSoup(html, "html.parser").select("article[data-code-card][data-state]")
+    if not cards:
+        return None
+    results = []
+    for card in cards:
+        if card["data-state"] in {"expired", "upcoming"}:
+            continue
+        if card["data-state"] != "active":
+            return None
+        button = card.select_one("button[data-copy]")
+        code = sanitize_code(button["data-copy"]).upper() if button else ""
+        deadline = card.get("data-until")
+        starts = card.get("data-from")
+        if not code or deadline is None or (deadline and not expiry_date(deadline)) or (starts and not expiry_date(starts)):
+            return None
+        if starts and expiry_date(starts) > datetime.now(timezone.utc):
+            continue
+        results.append((code, _silver_rewards(card.select(".code__prize li"), _silver_notes(code, "")), deadline or None))
+    return results
+
+
+def fetch_silver_palace(game):
+    for url, parser in [(game["url"], extract_silver_archive), (game["fallback_url"], extract_silver_life)]:
+        try:
+            resp = get_with_retry(url, headers=HEADERS, timeout=15, attempts=2)
+            result = parser(resp.text) if resp.status_code == 200 else None
+        except requests.RequestException:
+            result = None
+        if result is not None:
+            return result
+        print(f"  [WARN] Brak wiarygodnej listy Silver Palace z {url}")
+    return None
+
+
 def collect_codes(game_key, game):
     sources = []
     if game["source"] == "api":
         sources.append(("API", lambda: fetch_codes_from_api(game_key, game)))
         sources.append(("Game8", lambda: fetch_codes_from_scrape(game_key, game)))
+    elif game["source"] == "silver_palace":
+        sources.append(("Silver Palace Archive / Fan Site", lambda: fetch_silver_palace(game)))
     else:
         sources += [("OpenGachaCodes", lambda: fetch_open_codes(game)),
                     ("Gachafeed", lambda: fetch_gachafeed(game)),
@@ -516,8 +599,10 @@ def build_group(game_key, game, codes, ping=True):
     embed = {"title":f"{emoji} {game['name']} — kody","color":game["color"],"fields":fields}
     if game.get("icon_url"):
         embed["thumbnail"] = {"url":game["icon_url"]}
-    return {"content":f"<@&{game['role_id']}> {emoji} Nowe kody do **{game['name']}**!" if ping else "",
-            "embeds":[embed],"allowed_mentions":{"parse":[],"roles":[game["role_id"]] if ping else []}}
+    role = game.get("role_id") if ping else None
+    announcement = (f"<@&{role}> " if role else "") + f"{emoji} Nowe kody do **{game['name']}**!"
+    return {"content": announcement if ping else "",
+            "embeds": [embed], "allowed_mentions": {"parse": [], "roles": [role] if role else []}}
 
 
 def post_webhook(payload, url=None, method="POST"):

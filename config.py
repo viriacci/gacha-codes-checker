@@ -52,6 +52,15 @@ GAMES = {
         ],
         "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/NTE.png",
     },
+    "silver_palace": {
+        "name": "Silver Palace",
+        "source": "silver_palace",
+        "url": "https://silverpalacearchive.com/codes",
+        "fallback_url": "https://silverpalace.life/codes/",
+        "role_id": None,  # Publikacja bez pingowania cudzej roli.
+        "color": 0xB39355,
+        "redeem_base": "https://silverpalace.elementagames.com/special/gift/?code=",
+    },
 }
 
 CODES_API_URL = "https://db.hashblen.com/codes"
