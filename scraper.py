@@ -577,81 +577,101 @@ def collect_codes(game_key, game):
     return list(merged.values()) if successful else None
 
 
-CODES_PER_MESSAGE = 7
+CODES_PER_MESSAGE = 4
 
 
-def _compact_rewards(rewards):
+def _utf16_length(value):
+    return len(value.encode("utf-16-le")) // 2
+
+
+def _safe_display(value):
+    return re.sub(r"([\\`*_~|<>{}\[\]])", r"\\\1", value or "")
+
+
+def _reward_parts(rewards):
     items, notes = [], []
     for line in (rewards or "").splitlines():
-        # Repair multiplication signs in older saved messages, not just new fetches.
+        # Repair multiplication signs already saved in older messages.
         line = line.replace("Ã—", "×").replace("Â×", "×")
         line = re.sub(r"^\s*(?:[•·▪●]|[-*]\s)\s*", "", line).strip()
         if line.startswith("Serwer "):
-            notes.append(line)
+            notes.append(_safe_display(line[:100]))
         elif line:
-            line = re.sub(r"^×\s*(?=\d)", "", line)
-            items.append(line)
-    summary = " · ".join(items[:2])
-    if len(items) > 2:
-        summary += f" · +{len(items) - 2} poz."
-    if summary:
-        encoded = summary.encode("utf-16-le")
-        if len(encoded) > 220:
-            summary = encoded[:218].decode("utf-16-le", errors="ignore").rstrip() + "…"
-    return summary, " ".join(notes)[:100]
+            line = re.sub(r"^×\s*(\d[\d,]*)\s*", r"\1 × ", line)
+            if _utf16_length(line) > 160:
+                line = line.encode("utf-16-le")[:300].decode("utf-16-le", errors="ignore") + "…"
+            items.append("• " + _safe_display(line))
+    return items, " ".join(notes)[:160]
 
 
-def _compact_deadline(expiry, deadline, now):
-    if not deadline:
-        return ""
-    if deadline <= now:
-        return "⛔ Kod wygasł"
-    if re.search(r"T\d{2}:\d{2}", expiry):
-        label = f"<t:{int(deadline.timestamp())}:R>"
-    else:
-        label = expiry.replace("\n", " ")[:48]
-    return "Wygasa: " + label
+def _reward_display(items, budget, source):
+    if not items:
+        return "Brak danych o nagrodach."
+    full = "\n".join(items)
+    if _utf16_length(full) <= budget:
+        return full
+    tail = f"[… Pełna lista w źródle]({source})" if source else "…"
+    kept = []
+    for line in items:
+        if _utf16_length("\n".join(kept + [line, tail])) > budget:
+            break
+        kept.append(line)
+    return "\n".join(kept + [tail]) if _utf16_length(tail) <= budget else "…"
 
 
 def build_group(game_key, game, codes, ping=True):
     emoji = EMOJI.get(game_key, "🎮")
     now = datetime.now(timezone.utc)
-    groups = {}
-    in_game = False
+    embeds = []
+    # Old tracked messages can have up to seven codes; keep their refreshed
+    # cards within Discord's per-message limit as well as today's four-card batches.
+    share = 5850 // max(1, len(codes))
     for code, rewards, expiry in codes:
+        code = sanitize_code(code)
+        if not code:
+            continue
         deadline = expiry_date(expiry)
-        expired = deadline and deadline <= now
-        summary, note = _compact_rewards(rewards)
-        row = f"`{code}`"
+        expired = bool(deadline and deadline <= now)
+        items, note = _reward_parts(rewards)
+        author = f"{emoji} {game['name']}"
+        description = f"```\n{code}\n```"
+        embed = {
+            "author": {"name": author},
+            "title": code,
+            "color": 0x747F8D if expired else game["color"],
+            "description": description,
+        }
+        if game.get("icon_url"):
+            embed["thumbnail"] = {"url": game["icon_url"]}
+
+        tail = []
+        if expired:
+            tail.append({"name": "Status", "value": "⛔ **WYGASŁ**", "inline": False})
+        elif deadline:
+            if re.search(r"T\d{2}:\d{2}", expiry):
+                unix = int(deadline.timestamp())
+                date_text = f"<t:{unix}:R> · <t:{unix}:f>"
+            else:
+                date_text = _safe_display(expiry.replace("\n", " ")[:70])
+            tail.append({"name": "Koniec ważności", "value": date_text, "inline": False})
+        if note:
+            tail.append({"name": "Region", "value": note, "inline": False})
         if not expired:
             if game.get("redeem_base"):
-                row += f" · [Odbierz]({game['redeem_base']}{code})"
+                redeem = f"[Odbierz kod ↗]({game['redeem_base']}{code})"
             else:
-                in_game = True
-        stamp = _compact_deadline(expiry, deadline, now)
-        groups.setdefault((rewards or "", summary, note, stamp), []).append(row)
-    blocks = []
-    for (_, summary, note, stamp), rows in groups.items():
-        details = [x for x in (summary, stamp, note) if x]
-        blocks.append("\n".join(rows + (["> " + " · ".join(details)] if details else [])))
-    if in_game:
-        blocks.append("*Kody wpisuje się w grze.*")
+                redeem = "Wpisz kod w grze."
+            tail.append({"name": "Odbiór", "value": redeem, "inline": False})
 
-    count = len(codes)
-    units = "kod" if count == 1 else "kody" if 2 <= count <= 4 else "kodów"
-    embed = {
-        "title": f"{emoji} {game['name']}",
-        "color": game["color"],
-        "description": "\n\n".join(blocks),
-        "footer": {"text": f"Gacha Codes · {count} {units}"},
-    }
-    if game.get("url"):
-        embed["url"] = game["url"]
-    if game.get("icon_url"):
-        embed["thumbnail"] = {"url": game["icon_url"]}
+        reserved = _utf16_length(author + code + description + "Nagrody") + sum(
+            _utf16_length(field["name"] + field["value"]) for field in tail)
+        embed["fields"] = [{"name": "Nagrody", "value": _reward_display(
+            items, min(880, max(0, share - reserved)), game.get("url")), "inline": False}] + tail
+        embeds.append(embed)
+
     role = game.get("role_id") if ping else None
     return {"content": f"<@&{role}>" if role else "",
-            "embeds": [embed], "allowed_mentions": {"parse": [], "roles": [role] if role else []}}
+            "embeds": embeds, "allowed_mentions": {"parse": [], "roles": [role] if role else []}}
 
 
 def post_webhook(payload, url=None, method="POST"):
@@ -761,7 +781,7 @@ def main():
                 enriched.append((code, rewards, expiry))
             new_codes = enriched
 
-        # Bound cards to seven codes to keep Discord descriptions short.
+        # Group at most four individual code cards per Discord message.
         unique = {code.upper(): (code, rewards, expiry) for code, rewards, expiry in new_codes}
         pending = list(unique.values())
         for offset in range(0, len(pending), CODES_PER_MESSAGE):

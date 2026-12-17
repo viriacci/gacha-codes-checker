@@ -41,7 +41,7 @@ class ScraperTests(unittest.TestCase):
         game = {"name":"Test","role_id":"123","color":0}
         payload = scraper.build_group("test",game,[("ABC123",None,"2020-01-01")],False)
         self.assertEqual(payload["allowed_mentions"]["roles"],[])
-        self.assertIn("wygasł",payload["embeds"][0]["description"])
+        self.assertIn("WYGASŁ", str(payload["embeds"][0]["fields"]))
     def test_private_notice_never_uses_public_webhook(self):
         with patch.object(scraper,"ADMIN_WEBHOOK_URL",None), patch.object(scraper,"post_webhook") as send:
             scraper.private_notice("test")
@@ -80,7 +80,7 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(payload["allowed_mentions"], {"parse": [], "roles": []})
         self.assertNotIn("<@&", payload["content"])
         self.assertIn("https://silverpalace.elementagames.com/special/gift/?code=SILVERTEST",
-                      payload["embeds"][0]["description"])
+                      str(payload["embeds"][0]["fields"]))
 
     def test_silver_known_inactive_list_is_not_outage(self):
         self.assertEqual(scraper.extract_silver_life('<article data-code-card data-state="expired"></article>'), [])
@@ -96,32 +96,55 @@ class ScraperTests(unittest.TestCase):
                 ]
                 payload = scraper.build_group(game_key, game, codes)
                 embed = payload["embeds"][0]
-                self.assertIn(game["name"], embed["title"])
+                self.assertIn(game["name"], embed["author"]["name"])
+                self.assertEqual(embed["title"], "ABC123")
+                self.assertEqual(embed["description"], "```\nABC123\n```")
+                self.assertEqual(embed["thumbnail"]["url"], game["icon_url"])
                 self.assertEqual(embed["color"], game["color"])
-                self.assertEqual(embed["footer"]["text"], "Gacha Codes · 3 kody")
-                description = embed["description"]
-                self.assertEqual(description.count("50 coins · 2 tickets"), 1)
-                self.assertIn("Wygasa: <t:", description)
-                self.assertIn("`OLD123`\n> ⛔ Kod wygasł", description)
-                self.assertIn("`ABC123`", description)
-                self.assertIn("`DEF456`", description)
-                self.assertIn("Odbierz" if game.get("redeem_base") else "Kody wpisuje się w grze", description)
+                self.assertEqual(len(payload["embeds"]), 3)
+                fields = {f["name"]: f["value"] for f in embed["fields"]}
+                self.assertEqual(fields["Nagrody"], "• 50 coins\n• 2 tickets")
+                self.assertRegex(fields["Koniec ważności"], r"<t:\d+:R> · <t:\d+:f>")
+                self.assertIn("Odbierz" if game.get("redeem_base") else "Wpisz kod w grze", fields["Odbiór"])
+                old = {f["name"]: f["value"] for f in payload["embeds"][2]["fields"]}
+                self.assertEqual(old["Status"], "⛔ **WYGASŁ**")
+                self.assertNotIn("Odbiór", old)
                 role = game.get("role_id")
                 self.assertEqual(payload["content"], f"<@&{role}>" if role else "")
                 self.assertEqual(payload["allowed_mentions"]["roles"], [role] if role else [])
 
     def test_large_rewards_keep_field_and_embed_inside_webhook_limits(self):
         g = scraper.GAMES["silver_palace"]
-        codes = [(str(i) + "X" * 99, "🌑" * 3000 + str(i), "2099-01-01T10:00:00+00:00")
-                 for i in range(scraper.CODES_PER_MESSAGE)]
-        e = scraper.build_group("silver_palace", g, codes)["embeds"][0]
-        self.assertLessEqual(len(e["description"].encode("utf-16-le")) // 2, 4096)
-        self.assertEqual(e["description"].count("[Odbierz]"), 7)
+        codes = [(str(i) + "X" * 99, "\n".join(["🌑" * 150] * 40), "2099-01-01T10:00:00+00:00")
+                 for i in range(7)]  # old tracked messages can still have seven entries
+        embeds = scraper.build_group("silver_palace", g, codes)["embeds"]
+        size = lambda value: len(value.encode("utf-16-le")) // 2
+        total = 0
+        for e in embeds:
+            total += sum(size(x) for x in (e["author"]["name"], e["title"], e["description"]))
+            for f in e["fields"]:
+                self.assertLessEqual(size(f["value"]), 1024)
+                total += size(f["name"]) + size(f["value"])
+        self.assertLessEqual(total, 6000)
+        self.assertEqual(len(embeds), 7)
 
     def test_silver_repairs_existing_reward_text_and_keeps_region(self):
-        description = scraper.build_group("silver_palace", scraper.GAMES["silver_palace"],
-            [("JPOOH", "Serwer Azja; pozostałe regiony niepotwierdzone.\n• Ã—20,000 Ounces", None)])["embeds"][0]["description"]
-        self.assertIn("20,000 Ounces", description)
-        self.assertIn("Serwer Azja", description)
-        self.assertNotIn("Ã", description)
-        self.assertNotIn("Bez podanego terminu", description)
+        card = scraper.build_group("silver_palace", scraper.GAMES["silver_palace"],
+            [("JPOOH", "Serwer Azja; pozostałe regiony niepotwierdzone.\n• Ã—20,000 Ounces", None)])["embeds"][0]
+        fields = {f["name"]: f["value"] for f in card["fields"]}
+        self.assertEqual(fields["Nagrody"], "• 20,000 × Ounces")
+        self.assertIn("Serwer Azja", fields["Region"])
+        self.assertNotIn("Koniec ważności", fields)
+
+    def test_expiry_edits_card_without_ping_or_redeem(self):
+        state = {"_messages": {"123": {
+            "codes": [("SILVERTEST", "50 coins", "2020-01-01")],
+            "game": "silver_palace", "expired": []}}}
+        with patch.object(scraper, "WEBHOOK_URL", "https://discord.com/api/webhooks/test/token"), patch.object(scraper,"post_webhook") as send:
+            scraper.expire_messages(state)
+        payload, _, method = send.call_args.args
+        self.assertEqual(method, "PATCH")
+        self.assertEqual(payload["content"], "")
+        self.assertEqual(state["_messages"]["123"]["expired"], ["SILVERTEST"])
+        self.assertIn("WYGASŁ", str(payload["embeds"][0]["fields"]))
+        self.assertNotIn("Odbierz", str(payload["embeds"][0]["fields"]))
