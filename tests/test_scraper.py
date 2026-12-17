@@ -67,21 +67,21 @@ class ScraperTests(unittest.TestCase):
     def test_silver_falls_back_and_skips_future_codes(self):
         fallback = Mock(status_code=200, content="""
           <article data-code-card data-state="active" data-until="">
-            <button data-copy="silvertest">Copy</button>
+            <button data-copy="SILVERGIFT" data-unused="early">Copy</button>
             <div class="code__prize"><ul><li>×100 Crystal</li></ul></div></article>
           <article data-code-card data-state="active" data-from="2099-01-01T00:00:00Z" data-until="">
             <button data-copy="FUTURE123">Copy</button></article>""".encode())
         game = scraper.GAMES["silver_palace"]
         with patch.object(scraper, "get_with_retry", side_effect=[Mock(status_code=403), fallback]) as get:
             result = scraper.collect_codes("silver_palace", game)
-        self.assertEqual(result, [("SILVERTEST", "• ×100 Crystal", None)])
+        self.assertEqual(result, [("SILVERGIFT", "• ×100 Crystal", None)])
         self.assertEqual(get.call_count, 2)
         payload = scraper.build_group("silver_palace", game, result)
         role = "1583177145830739999"
         self.assertEqual(payload["allowed_mentions"], {"parse": [], "roles": [role]})
         self.assertEqual(payload["content"], f"<@&{role}>")
         self.assertEqual(scraper.build_group("silver_palace", game, result, ping=False)["allowed_mentions"]["roles"], [])
-        self.assertIn("https://silverpalace.elementagames.com/special/gift/?code=SILVERTEST",
+        self.assertIn("https://silverpalace.elementagames.com/special/gift/?code=SILVERGIFT",
                       str(payload["embeds"][0]["fields"]))
 
     def test_silver_known_inactive_list_is_not_outage(self):
@@ -150,3 +150,20 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(state["_messages"]["123"]["expired"], ["SILVERTEST"])
         self.assertIn("WYGASŁ", str(payload["embeds"][0]["fields"]))
         self.assertNotIn("Odbierz", str(payload["embeds"][0]["fields"]))
+
+    def test_silver_europe_filter_rejects_unknown_and_asia_only(self):
+        def card(code, status):
+            return f'<article data-status="open"><h2><code>{code}</code></h2><div class="dates">{status} No expiry announced</div></article>'
+        html = '<div class="tickets">' + ''.join([
+            card("SILVERGIFT", ""),
+            card("JPOOH", "Asia server · Other regions unconfirmed"),
+            card("NEWGLOBAL", "All servers"),
+            card("NEWEUROPE", "Europe server"),
+            card("UNKNOWN123", ""),
+            card("ASIA123", "Asia server only"),
+            card("WRONG123", "Global except Europe"),
+        ]) + '</div>'
+        self.assertEqual([row[0] for row in scraper.extract_silver_archive(html, europe_only=True)],
+                         ["SILVERGIFT","NEWGLOBAL","NEWEUROPE"])
+        life = '<article data-code-card data-state="active" data-until="" data-region="Asia"><button data-copy="SILVERGIFT"></button></article>'
+        self.assertEqual(scraper.extract_silver_life(life, europe_only=True), [])

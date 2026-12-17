@@ -454,6 +454,23 @@ def expiry_date(value):
         return None
 
 
+# Global launch codes corroborated by the published launch code lists.
+SILVER_EU_LAUNCH = frozenset({
+    "SILVERPALACE1214", "SILVERGIFT", "SILVERPALACESPB", "SP777", "SP888", "SP1214",
+})
+
+
+def _silver_in_europe(code, card, label=""):
+    region = " ".join((card.get("data-region", ""), card.get("data-server", ""), label))
+    if re.search(r"(?:no|except|excluding|not available in)\s+(?:EU|Europe)\b|unconfirmed|unknown region", region, re.I):
+        return False
+    if re.search(r"\b(?:EU|Europe|European|Global|All regions|All servers|Worldwide)\b", region, re.I):
+        return True
+    if re.search(r"\b(?:Asia|America|Americas|SEA|Japan|China|Korea|Taiwan|region.locked|server.only)\b", region, re.I):
+        return False
+    return code in SILVER_EU_LAUNCH
+
+
 def _silver_notes(code, text):
     if code == "JPOOH" or re.search(r"Asia server|Other regions unconfirmed", text, re.I):
         return "Serwer Azja; pozostałe regiony niepotwierdzone."
@@ -467,7 +484,7 @@ def _silver_rewards(items, note):
     return "\n".join(lines) or None
 
 
-def extract_silver_archive(html):
+def extract_silver_archive(html, europe_only=False):
     cards = BeautifulSoup(html, "html.parser").select(".tickets article[data-status]")
     if not cards:
         return None
@@ -495,11 +512,13 @@ def extract_silver_archive(html):
                 return None
         elif not re.search(r"no expiry|does not expire|permanent", text, re.I):
             return None
+        if europe_only and not _silver_in_europe(code, card, text):
+            continue
         results.append((code, _silver_rewards(card.select(".prizes li"), _silver_notes(code, text)), deadline))
     return results
 
 
-def extract_silver_life(html):
+def extract_silver_life(html, europe_only=False):
     cards = BeautifulSoup(html, "html.parser").select("article[data-code-card][data-state]")
     if not cards:
         return None
@@ -517,6 +536,9 @@ def extract_silver_life(html):
             return None
         if starts and expiry_date(starts) > datetime.now(timezone.utc):
             continue
+        region = card.select_one("[data-region-label], .code__region")
+        if europe_only and not _silver_in_europe(code, card, region.get_text(" ", strip=True) if region else ""):
+            continue
         results.append((code, _silver_rewards(card.select(".code__prize li"), _silver_notes(code, "")), deadline or None))
     return results
 
@@ -525,7 +547,7 @@ def fetch_silver_palace(game):
     for url, parser in [(game["url"], extract_silver_archive), (game["fallback_url"], extract_silver_life)]:
         try:
             resp = get_with_retry(url, headers=HEADERS, timeout=15, attempts=2)
-            result = parser(resp.content.decode("utf-8-sig")) if resp.status_code == 200 else None
+            result = parser(resp.content.decode("utf-8-sig"), europe_only=True) if resp.status_code == 200 else None
         except (requests.RequestException, UnicodeDecodeError):
             result = None
         if result is not None:
