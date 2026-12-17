@@ -1,0 +1,27 @@
+name: Publish six icon previews (one time)
+on:
+  push:
+    branches: [main]
+    paths: ['ops/send_icon_preview.py']
+permissions:
+  contents: read
+concurrency:
+  group: gacha-codes
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m ops.send_icon_preview --dry-run > /dev/null
+      - name: Post the approved non-pinging preview
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -m ops.send_icon_preview
