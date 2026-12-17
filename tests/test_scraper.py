@@ -41,7 +41,7 @@ class ScraperTests(unittest.TestCase):
         game = {"name":"Test","role_id":"123","color":0}
         payload = scraper.build_group("test",game,[("ABC123",None,"2020-01-01")],False)
         self.assertEqual(payload["allowed_mentions"]["roles"],[])
-        self.assertIn("wygasł",payload["embeds"][0]["fields"][0]["value"])
+        self.assertIn("wygasł",payload["embeds"][0]["description"])
     def test_private_notice_never_uses_public_webhook(self):
         with patch.object(scraper,"ADMIN_WEBHOOK_URL",None), patch.object(scraper,"post_webhook") as send:
             scraper.private_notice("test")
@@ -65,22 +65,22 @@ class ScraperTests(unittest.TestCase):
         self.assertIsNone(scraper.extract_silver_archive(html.replace("No expiry announced", "").replace("Expires 21 Dec 2026, 23:59 UTC+8", "Expires soon")))
 
     def test_silver_falls_back_no_role_and_no_early_codes(self):
-        fallback = Mock(status_code=200, text="""
+        fallback = Mock(status_code=200, content="""
           <article data-code-card data-state="active" data-until="">
             <button data-copy="silvertest">Copy</button>
-            <div class="code__prize"><ul><li>100 Crystal</li></ul></div></article>
+            <div class="code__prize"><ul><li>×100 Crystal</li></ul></div></article>
           <article data-code-card data-state="active" data-from="2099-01-01T00:00:00Z" data-until="">
-            <button data-copy="FUTURE123">Copy</button></article>""")
+            <button data-copy="FUTURE123">Copy</button></article>""".encode())
         game = scraper.GAMES["silver_palace"]
         with patch.object(scraper, "get_with_retry", side_effect=[Mock(status_code=403), fallback]) as get:
             result = scraper.collect_codes("silver_palace", game)
-        self.assertEqual(result, [("SILVERTEST", "• 100 Crystal", None)])
+        self.assertEqual(result, [("SILVERTEST", "• ×100 Crystal", None)])
         self.assertEqual(get.call_count, 2)
         payload = scraper.build_group("silver_palace", game, result)
         self.assertEqual(payload["allowed_mentions"], {"parse": [], "roles": []})
         self.assertNotIn("<@&", payload["content"])
         self.assertIn("https://silverpalace.elementagames.com/special/gift/?code=SILVERTEST",
-                      payload["embeds"][0]["fields"][0]["value"])
+                      payload["embeds"][0]["description"])
 
     def test_silver_known_inactive_list_is_not_outage(self):
         self.assertEqual(scraper.extract_silver_life('<article data-code-card data-state="expired"></article>'), [])
@@ -91,30 +91,37 @@ class ScraperTests(unittest.TestCase):
             with self.subTest(game=game_key):
                 codes = [
                     ("ABC123", "• 50 coins\n - 2 tickets", "2099-01-01T10:00:00+08:00"),
+                    ("DEF456", "• 50 coins\n - 2 tickets", "2099-01-01T10:00:00+08:00"),
                     ("OLD123", None, "2020-01-01"),
                 ]
                 payload = scraper.build_group(game_key, game, codes)
                 embed = payload["embeds"][0]
                 self.assertIn(game["name"], embed["title"])
                 self.assertEqual(embed["color"], game["color"])
-                self.assertEqual(embed["footer"]["text"], "Gacha Codes  •  2 kody")
-                first, second = embed["fields"]
-                self.assertEqual((first["name"], second["name"]), ("01 · Kod", "02 · Kod"))
-                self.assertIn("`ABC123`\n**Nagrody**\n• 50 coins\n• 2 tickets", first["value"])
-                self.assertIn("**Ważność:** <t:", first["value"])
-                self.assertIn("Kod wygasł", second["value"])
-                self.assertNotIn("Odbierz kod", second["value"])
-                self.assertIn("Odbierz kod" if game.get("redeem_base") else "Wpisz kod w grze", first["value"])
+                self.assertEqual(embed["footer"]["text"], "Gacha Codes · 3 kody")
+                description = embed["description"]
+                self.assertEqual(description.count("50 coins · 2 tickets"), 1)
+                self.assertIn("Wygasa: <t:", description)
+                self.assertIn("`OLD123`\n> ⛔ Kod wygasł", description)
+                self.assertIn("`ABC123`", description)
+                self.assertIn("`DEF456`", description)
+                self.assertIn("Odbierz" if game.get("redeem_base") else "Kody wpisuje się w grze", description)
                 role = game.get("role_id")
                 self.assertEqual(payload["content"], f"<@&{role}>" if role else "")
                 self.assertEqual(payload["allowed_mentions"]["roles"], [role] if role else [])
 
     def test_large_rewards_keep_field_and_embed_inside_webhook_limits(self):
         g = scraper.GAMES["silver_palace"]
-        codes = [("X" * 100, "🌑" * 3000, "2099-01-01T10:00:00+00:00")] * 5
+        codes = [(str(i) + "X" * 99, "🌑" * 3000 + str(i), "2099-01-01T10:00:00+00:00")
+                 for i in range(scraper.CODES_PER_MESSAGE)]
         e = scraper.build_group("silver_palace", g, codes)["embeds"][0]
-        size = lambda x: len(x.encode("utf-16-le")) // 2
-        fields = e["fields"]
-        self.assertTrue(all(size(f["value"]) <= 1024 and "Odbierz kod" in f["value"] for f in fields))
-        self.assertLessEqual(sum(size(f["name"]) + size(f["value"]) for f in fields)
-                             + size(e["title"]) + size(e["footer"]["text"]), 6000)
+        self.assertLessEqual(len(e["description"].encode("utf-16-le")) // 2, 4096)
+        self.assertEqual(e["description"].count("[Odbierz]"), 7)
+
+    def test_silver_repairs_existing_reward_text_and_keeps_region(self):
+        description = scraper.build_group("silver_palace", scraper.GAMES["silver_palace"],
+            [("JPOOH", "Serwer Azja; pozostałe regiony niepotwierdzone.\n• Ã—20,000 Ounces", None)])["embeds"][0]["description"]
+        self.assertIn("20,000 Ounces", description)
+        self.assertIn("Serwer Azja", description)
+        self.assertNotIn("Ã", description)
+        self.assertNotIn("Bez podanego terminu", description)

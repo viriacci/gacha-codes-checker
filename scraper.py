@@ -525,8 +525,8 @@ def fetch_silver_palace(game):
     for url, parser in [(game["url"], extract_silver_archive), (game["fallback_url"], extract_silver_life)]:
         try:
             resp = get_with_retry(url, headers=HEADERS, timeout=15, attempts=2)
-            result = parser(resp.text) if resp.status_code == 200 else None
-        except requests.RequestException:
+            result = parser(resp.content.decode("utf-8-sig")) if resp.status_code == 200 else None
+        except (requests.RequestException, UnicodeDecodeError):
             result = None
         if result is not None:
             return result
@@ -577,64 +577,76 @@ def collect_codes(game_key, game):
     return list(merged.values()) if successful else None
 
 
-def _reward_lines(rewards):
-    if not rewards:
-        return "Nagrody niepodane przez źródło."
-    # Sources vary between bullet lists, plain lines and region markers.
-    lines = []
-    for line in rewards.splitlines():
+CODES_PER_MESSAGE = 7
+
+
+def _compact_rewards(rewards):
+    items, notes = [], []
+    for line in (rewards or "").splitlines():
+        # Repair multiplication signs in older saved messages, not just new fetches.
+        line = line.replace("Ã—", "×").replace("Â×", "×")
+        line = re.sub(r"^\s*(?:[•·▪●]|[-*]\s)\s*", "", line).strip()
         if line.startswith("Serwer "):
-            lines.append("🌐 " + line)
-        else:
-            line = re.sub(r"^\s*(?:[•·▪●]|[-*]\s)\s*", "", line).strip()
-            if line:
-                lines.append("• " + line)
-    return "\n".join(lines) or "Nagrody niepodane przez źródło."
+            notes.append(line)
+        elif line:
+            line = re.sub(r"^×\s*(?=\d)", "", line)
+            items.append(line)
+    summary = " · ".join(items[:2])
+    if len(items) > 2:
+        summary += f" · +{len(items) - 2} poz."
+    if summary:
+        encoded = summary.encode("utf-16-le")
+        if len(encoded) > 220:
+            summary = encoded[:218].decode("utf-16-le", errors="ignore").rstrip() + "…"
+    return summary, " ".join(notes)[:100]
 
 
-def _code_deadline(expiry, deadline, now):
+def _compact_deadline(expiry, deadline, now):
     if not deadline:
-        return "Bez podanego terminu"
+        return ""
     if deadline <= now:
         return "⛔ Kod wygasł"
-    # Exact timestamps render in each Discord user's timezone. A date-only
-    # source should not imply an exact time or timezone.
     if re.search(r"T\d{2}:\d{2}", expiry):
-        label = f"<t:{int(deadline.timestamp())}:f>"
+        label = f"<t:{int(deadline.timestamp())}:R>"
     else:
-        label = expiry.replace("\n", " ")[:100]
-    return ("⚠️ " if deadline <= now + timedelta(hours=24) else "") + label
+        label = expiry.replace("\n", " ")[:48]
+    return "Wygasa: " + label
 
 
 def build_group(game_key, game, codes, ping=True):
     emoji = EMOJI.get(game_key, "🎮")
-    fields = []
     now = datetime.now(timezone.utc)
-    for position, (code, rewards, expiry) in enumerate(codes, start=1):
+    groups = {}
+    in_game = False
+    for code, rewards, expiry in codes:
         deadline = expiry_date(expiry)
         expired = deadline and deadline <= now
-        rewards = _reward_lines(rewards)
-        limit = 560
-        encoded = rewards.encode("utf-16-le")
-        if len(encoded) > limit * 2:
-            rewards = encoded[: (limit - 1) * 2].decode("utf-16-le", errors="ignore").rstrip() + "…"
-        parts = [f"`{code}`", f"**Nagrody**\n{rewards}",
-                 f"**Ważność:** {_code_deadline(expiry, deadline, now)}"]
+        summary, note = _compact_rewards(rewards)
+        row = f"`{code}`"
         if not expired:
             if game.get("redeem_base"):
-                parts.append(f"[Odbierz kod ↗]({game['redeem_base']}{code})")
+                row += f" · [Odbierz]({game['redeem_base']}{code})"
             else:
-                parts.append("Wpisz kod w grze.")
-        fields.append({"name": f"{position:02d} · Kod", "value": "\n".join(parts), "inline": False})
+                in_game = True
+        stamp = _compact_deadline(expiry, deadline, now)
+        groups.setdefault((rewards or "", summary, note, stamp), []).append(row)
+    blocks = []
+    for (_, summary, note, stamp), rows in groups.items():
+        details = [x for x in (summary, stamp, note) if x]
+        blocks.append("\n".join(rows + (["> " + " · ".join(details)] if details else [])))
+    if in_game:
+        blocks.append("*Kody wpisuje się w grze.*")
 
     count = len(codes)
     units = "kod" if count == 1 else "kody" if 2 <= count <= 4 else "kodów"
     embed = {
         "title": f"{emoji} {game['name']}",
         "color": game["color"],
-        "fields": fields,
-        "footer": {"text": f"Gacha Codes  •  {count} {units}"},
+        "description": "\n\n".join(blocks),
+        "footer": {"text": f"Gacha Codes · {count} {units}"},
     }
+    if game.get("url"):
+        embed["url"] = game["url"]
     if game.get("icon_url"):
         embed["thumbnail"] = {"url": game["icon_url"]}
     role = game.get("role_id") if ping else None
@@ -749,11 +761,11 @@ def main():
                 enriched.append((code, rewards, expiry))
             new_codes = enriched
 
-        # Five embeds fields per message keep total safely below Discord's 6000-character limit.
+        # Bound cards to seven codes to keep Discord descriptions short.
         unique = {code.upper(): (code, rewards, expiry) for code, rewards, expiry in new_codes}
         pending = list(unique.values())
-        for offset in range(0, len(pending), 5):
-            group = pending[offset:offset + 5]
+        for offset in range(0, len(pending), CODES_PER_MESSAGE):
+            group = pending[offset:offset + CODES_PER_MESSAGE]
             for code, _, _ in group:
                 print(f"  Nowy kod: {code}")
             if args.dry_run:
