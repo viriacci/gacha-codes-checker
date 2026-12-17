@@ -85,3 +85,36 @@ class ScraperTests(unittest.TestCase):
     def test_silver_known_inactive_list_is_not_outage(self):
         self.assertEqual(scraper.extract_silver_life('<article data-code-card data-state="expired"></article>'), [])
         self.assertIsNone(scraper.extract_silver_life('<html>Unexpected error</html>'))
+
+    def test_uniform_cards_for_all_games(self):
+        for game_key, game in scraper.GAMES.items():
+            with self.subTest(game=game_key):
+                codes = [
+                    ("ABC123", "• 50 coins\n - 2 tickets", "2099-01-01T10:00:00+08:00"),
+                    ("OLD123", None, "2020-01-01"),
+                ]
+                payload = scraper.build_group(game_key, game, codes)
+                embed = payload["embeds"][0]
+                self.assertIn(game["name"], embed["title"])
+                self.assertEqual(embed["color"], game["color"])
+                self.assertEqual(embed["footer"]["text"], "Gacha Codes  •  2 kody")
+                first, second = embed["fields"]
+                self.assertEqual((first["name"], second["name"]), ("01 · Kod", "02 · Kod"))
+                self.assertIn("`ABC123`\n**Nagrody**\n• 50 coins\n• 2 tickets", first["value"])
+                self.assertIn("**Ważność:** <t:", first["value"])
+                self.assertIn("Kod wygasł", second["value"])
+                self.assertNotIn("Odbierz kod", second["value"])
+                self.assertIn("Odbierz kod" if game.get("redeem_base") else "Wpisz kod w grze", first["value"])
+                role = game.get("role_id")
+                self.assertEqual(payload["content"], f"<@&{role}>" if role else "")
+                self.assertEqual(payload["allowed_mentions"]["roles"], [role] if role else [])
+
+    def test_large_rewards_keep_field_and_embed_inside_webhook_limits(self):
+        g = scraper.GAMES["silver_palace"]
+        codes = [("X" * 100, "🌑" * 3000, "2099-01-01T10:00:00+00:00")] * 5
+        e = scraper.build_group("silver_palace", g, codes)["embeds"][0]
+        size = lambda x: len(x.encode("utf-16-le")) // 2
+        fields = e["fields"]
+        self.assertTrue(all(size(f["value"]) <= 1024 and "Odbierz kod" in f["value"] for f in fields))
+        self.assertLessEqual(sum(size(f["name"]) + size(f["value"]) for f in fields)
+                             + size(e["title"]) + size(e["footer"]["text"]), 6000)
