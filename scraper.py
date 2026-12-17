@@ -14,6 +14,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -600,6 +601,20 @@ def collect_codes(game_key, game):
 
 
 CODES_PER_MESSAGE = 4
+COPY_PAGE_URL = "https://gacha-kopiuj-kod.spiritedmyna32.chatgpt.site/"
+COPY_BUTTON_VERSION = 1
+
+
+def copy_link(game_key, code):
+    return COPY_PAGE_URL + "#" + urlencode({"game": game_key, "code": code})
+
+
+def with_webhook_components(url):
+    parts = urlsplit(url)
+    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+             if key != "with_components"]
+    query.append(("with_components", "true"))
+    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 def _utf16_length(value):
@@ -644,7 +659,7 @@ def _reward_display(items, budget, source):
 def build_group(game_key, game, codes, ping=True):
     emoji = EMOJI.get(game_key, "🎮")
     now = datetime.now(timezone.utc)
-    embeds = []
+    embeds, buttons = [], []
     # Old tracked messages can have up to seven codes; keep their refreshed
     # cards within Discord's per-message limit as well as today's four-card batches.
     share = 5850 // max(1, len(codes))
@@ -690,16 +705,27 @@ def build_group(game_key, game, codes, ping=True):
         embed["fields"] = [{"name": "Nagrody", "value": _reward_display(
             items, min(880, max(0, share - reserved)), game.get("url")), "inline": False}] + tail
         embeds.append(embed)
+        if game_key in GAMES:
+            label = "Kopiuj kod" if len(codes) == 1 else (
+                f"Kopiuj: {code}" if len(code) <= 72 else f"Kopiuj kod {len(embeds)}")
+            buttons.append({"type": 2, "style": 5, "label": label,
+                            "url": copy_link(game_key, code)})
 
     role = game.get("role_id") if ping else None
-    return {"content": f"<@&{role}>" if role else "",
-            "embeds": embeds, "allowed_mentions": {"parse": [], "roles": [role] if role else []}}
+    payload = {"content": f"<@&{role}>" if role else "",
+               "embeds": embeds, "allowed_mentions": {"parse": [], "roles": [role] if role else []}}
+    if buttons:
+        payload["components"] = [{"type": 1, "components": buttons[i:i+5]}
+                                 for i in range(0, len(buttons), 5)]
+    return payload
 
 
 def post_webhook(payload, url=None, method="POST"):
     url = url or WEBHOOK_URL
     if not url:
         raise RuntimeError("Webhook unavailable")
+    if "components" in payload:
+        url = with_webhook_components(url)
     for attempt in range(4):
         try:
             if method == "POST":
@@ -730,12 +756,20 @@ def expire_messages(state):
     for message_id, item in list(state.get("_messages", {}).items()):
         codes = [tuple(c) for c in item["codes"]]
         expired = sorted(c[0] for c in codes if expiry_date(c[2]) and expiry_date(c[2]) <= datetime.now(timezone.utc))
-        if expired == item.get("expired", []):
+        expiry_changed = expired != item.get("expired", [])
+        if not expiry_changed and item.get("copy_buttons") == COPY_BUTTON_VERSION:
             continue
         try:
-            post_webhook(build_group(item["game"], GAMES[item["game"]], codes, False),
-                         WEBHOOK_URL.split("?")[0].rstrip("/") + "/messages/" + message_id, "PATCH")
+            payload = build_group(item["game"], GAMES[item["game"]], codes, False)
+            if not expiry_changed:
+                # A copy-only edit must not recreate or remove a past mention.
+                payload.pop("content", None)
+            endpoint = urlsplit(WEBHOOK_URL)
+            edit_url = urlunsplit(endpoint._replace(
+                path=endpoint.path.rstrip("/") + "/messages/" + message_id))
+            post_webhook(payload, edit_url, "PATCH")
             item["expired"] = expired
+            item["copy_buttons"] = COPY_BUTTON_VERSION
         except (RuntimeError, ValueError) as exc:
             if str(exc) == "Discord HTTP 404":
                 del state["_messages"][message_id]
@@ -822,7 +856,7 @@ def main():
                 continue
             seen_normalized.update(code.upper() for code, _, _ in group)
             if any(expiry_date(expiry) for _, _, expiry in group):
-                state.setdefault("_messages", {})[message_id] = {"game":game_key,"codes":group,"expired":[]}
+                state.setdefault("_messages", {})[message_id] = {"game":game_key,"codes":group,"expired":[],"copy_buttons":COPY_BUTTON_VERSION}
             state[game_key] = sorted(seen_normalized)
             state["_failures"] = failures
             save_state(state)
