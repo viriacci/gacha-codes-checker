@@ -46,3 +46,42 @@ class ScraperTests(unittest.TestCase):
         with patch.object(scraper,"ADMIN_WEBHOOK_URL",None), patch.object(scraper,"post_webhook") as send:
             scraper.private_notice("test")
             send.assert_not_called()
+
+    def test_silver_archive_keeps_deadline_region_and_only_active(self):
+        html = """
+        <div class="tickets">
+          <article data-status="open"><h2><code>Launch123</code></h2>
+            <div class="dates">Expires 21 Dec 2026, 23:59 UTC+8</div>
+            <ul class="prizes"><li>×100 Crystal</li></ul></article>
+          <article data-status="open"><h2><code>JPOOH</code></h2>
+            <div class="dates">Asia server · Other regions unconfirmed No expiry announced</div></article>
+          <article data-status="expired"><h2><code>OLD123</code></h2></article>
+          <article data-status="upcoming"><h2><code>SOON123</code></h2></article>
+        </div>"""
+        result = scraper.extract_silver_archive(html)
+        self.assertEqual(result[0], ("LAUNCH123", "• ×100 Crystal", "2026-12-21T23:59:00+08:00"))
+        self.assertEqual(result[1], ("JPOOH", "Serwer Azja; pozostałe regiony niepotwierdzone.", None))
+        self.assertEqual(len(result), 2)
+        self.assertIsNone(scraper.extract_silver_archive(html.replace("No expiry announced", "").replace("Expires 21 Dec 2026, 23:59 UTC+8", "Expires soon")))
+
+    def test_silver_falls_back_no_role_and_no_early_codes(self):
+        fallback = Mock(status_code=200, text="""
+          <article data-code-card data-state="active" data-until="">
+            <button data-copy="silvertest">Copy</button>
+            <div class="code__prize"><ul><li>100 Crystal</li></ul></div></article>
+          <article data-code-card data-state="active" data-from="2099-01-01T00:00:00Z" data-until="">
+            <button data-copy="FUTURE123">Copy</button></article>""")
+        game = scraper.GAMES["silver_palace"]
+        with patch.object(scraper, "get_with_retry", side_effect=[Mock(status_code=403), fallback]) as get:
+            result = scraper.collect_codes("silver_palace", game)
+        self.assertEqual(result, [("SILVERTEST", "• 100 Crystal", None)])
+        self.assertEqual(get.call_count, 2)
+        payload = scraper.build_group("silver_palace", game, result)
+        self.assertEqual(payload["allowed_mentions"], {"parse": [], "roles": []})
+        self.assertNotIn("<@&", payload["content"])
+        self.assertIn("https://silverpalace.elementagames.com/special/gift/?code=SILVERTEST",
+                      payload["embeds"][0]["fields"][0]["value"])
+
+    def test_silver_known_inactive_list_is_not_outage(self):
+        self.assertEqual(scraper.extract_silver_life('<article data-code-card data-state="expired"></article>'), [])
+        self.assertIsNone(scraper.extract_silver_life('<html>Unexpected error</html>'))

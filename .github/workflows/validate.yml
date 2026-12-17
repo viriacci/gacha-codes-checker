@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [wuwa, nte]
+        game: [wuwa, nte, silver_palace]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
