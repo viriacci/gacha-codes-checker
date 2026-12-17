@@ -1,0 +1,41 @@
+name: Replace original Silver Palace cards (one time)
+on:
+  push:
+    branches: [main]
+    paths: ['ops/silver-palace-replace-20261217.json']
+permissions:
+  contents: write
+concurrency:
+  group: gacha-codes
+  cancel-in-progress: false
+jobs:
+  replace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Validate before replacing
+        run: |
+          python -m unittest discover -s tests
+          python -m unittest ops.test_repost
+      - name: Replace only the original Silver Palace messages
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -m ops.repost_silver ops/silver-palace-replace-20261217.json
+      - name: Save progress without retrying Discord writes
+        if: always() && !cancelled()
+        run: |
+          git config user.name "code-checker-bot"
+          git config user.email "actions@github.com"
+          git add seen_codes.json
+          if git diff --staged --quiet; then exit 0; fi
+          git commit -m "Reconcile Silver Palace replacement [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
