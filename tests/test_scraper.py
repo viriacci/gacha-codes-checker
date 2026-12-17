@@ -64,7 +64,7 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(len(result), 2)
         self.assertIsNone(scraper.extract_silver_archive(html.replace("No expiry announced", "").replace("Expires 21 Dec 2026, 23:59 UTC+8", "Expires soon")))
 
-    def test_silver_falls_back_no_role_and_no_early_codes(self):
+    def test_silver_falls_back_and_skips_future_codes(self):
         fallback = Mock(status_code=200, content="""
           <article data-code-card data-state="active" data-until="">
             <button data-copy="silvertest">Copy</button>
@@ -77,8 +77,10 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(result, [("SILVERTEST", "• ×100 Crystal", None)])
         self.assertEqual(get.call_count, 2)
         payload = scraper.build_group("silver_palace", game, result)
-        self.assertEqual(payload["allowed_mentions"], {"parse": [], "roles": []})
-        self.assertNotIn("<@&", payload["content"])
+        role = "1583177145830739999"
+        self.assertEqual(payload["allowed_mentions"], {"parse": [], "roles": [role]})
+        self.assertEqual(payload["content"], f"<@&{role}>")
+        self.assertEqual(scraper.build_group("silver_palace", game, result, ping=False)["allowed_mentions"]["roles"], [])
         self.assertIn("https://silverpalace.elementagames.com/special/gift/?code=SILVERTEST",
                       str(payload["embeds"][0]["fields"]))
 
