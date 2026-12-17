@@ -57,7 +57,7 @@ GAMES = {
         "source": "silver_palace",
         "url": "https://silverpalacearchive.com/codes",
         "fallback_url": "https://silverpalace.life/codes/",
-        "role_id": None,  # Publikacja bez pingowania cudzej roli.
+        "role_id": "1583177145830739999",
         "color": 0xB39355,
         "redeem_base": "https://silverpalace.elementagames.com/special/gift/?code=",
         "icon_url": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ab/53/2d/ab532d4c-7950-9ce0-b6f6-2814953d8805/AppIcon-0-0-1x_U007emarketing-0-4-85-220.png/256x256bb.jpg",
