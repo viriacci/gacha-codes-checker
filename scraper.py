@@ -577,31 +577,68 @@ def collect_codes(game_key, game):
     return list(merged.values()) if successful else None
 
 
+def _reward_lines(rewards):
+    if not rewards:
+        return "Nagrody niepodane przez źródło."
+    # Sources vary between bullet lists, plain lines and region markers.
+    lines = []
+    for line in rewards.splitlines():
+        if line.startswith("Serwer "):
+            lines.append("🌐 " + line)
+        else:
+            line = re.sub(r"^\s*(?:[•·▪●]|[-*]\s)\s*", "", line).strip()
+            if line:
+                lines.append("• " + line)
+    return "\n".join(lines) or "Nagrody niepodane przez źródło."
+
+
+def _code_deadline(expiry, deadline, now):
+    if not deadline:
+        return "Bez podanego terminu"
+    if deadline <= now:
+        return "⛔ Kod wygasł"
+    # Exact timestamps render in each Discord user's timezone. A date-only
+    # source should not imply an exact time or timezone.
+    if re.search(r"T\d{2}:\d{2}", expiry):
+        label = f"<t:{int(deadline.timestamp())}:f>"
+    else:
+        label = expiry.replace("\n", " ")[:100]
+    return ("⚠️ " if deadline <= now + timedelta(hours=24) else "") + label
+
+
 def build_group(game_key, game, codes, ping=True):
     emoji = EMOJI.get(game_key, "🎮")
     fields = []
     now = datetime.now(timezone.utc)
-    for code, rewards, expiry in codes:
-        value = "`" + code + "`"
-        if rewards:
-            value += "\n" + rewards[:650]
-        if expiry:
-            deadline = expiry_date(expiry)
-            if deadline and deadline <= now:
-                value += "\n⛔ Kod wygasł"
-            elif deadline and deadline <= now + timedelta(hours=24):
-                value += "\n⚠️ Wygasa w ciągu 24h: " + expiry[:120]
+    for position, (code, rewards, expiry) in enumerate(codes, start=1):
+        deadline = expiry_date(expiry)
+        expired = deadline and deadline <= now
+        rewards = _reward_lines(rewards)
+        limit = 560
+        encoded = rewards.encode("utf-16-le")
+        if len(encoded) > limit * 2:
+            rewards = encoded[: (limit - 1) * 2].decode("utf-16-le", errors="ignore").rstrip() + "…"
+        parts = [f"`{code}`", f"**Nagrody**\n{rewards}",
+                 f"**Ważność:** {_code_deadline(expiry, deadline, now)}"]
+        if not expired:
+            if game.get("redeem_base"):
+                parts.append(f"[Odbierz kod ↗]({game['redeem_base']}{code})")
             else:
-                value += "\nWygasa: " + expiry[:120]
-        if game.get("redeem_base") and not (expiry_date(expiry) and expiry_date(expiry) <= now):
-            value += "\n[Odbierz](" + game["redeem_base"] + code + ")"
-        fields.append({"name":code,"value":value[:1024],"inline":False})
-    embed = {"title":f"{emoji} {game['name']} — kody","color":game["color"],"fields":fields}
+                parts.append("Wpisz kod w grze.")
+        fields.append({"name": f"{position:02d} · Kod", "value": "\n".join(parts), "inline": False})
+
+    count = len(codes)
+    units = "kod" if count == 1 else "kody" if 2 <= count <= 4 else "kodów"
+    embed = {
+        "title": f"{emoji} {game['name']}",
+        "color": game["color"],
+        "fields": fields,
+        "footer": {"text": f"Gacha Codes  •  {count} {units}"},
+    }
     if game.get("icon_url"):
-        embed["thumbnail"] = {"url":game["icon_url"]}
+        embed["thumbnail"] = {"url": game["icon_url"]}
     role = game.get("role_id") if ping else None
-    announcement = (f"<@&{role}> " if role else "") + f"{emoji} Nowe kody do **{game['name']}**!"
-    return {"content": announcement if ping else "",
+    return {"content": f"<@&{role}>" if role else "",
             "embeds": [embed], "allowed_mentions": {"parse": [], "roles": [role] if role else []}}
 
 
