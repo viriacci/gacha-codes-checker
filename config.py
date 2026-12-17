@@ -7,7 +7,7 @@ GAMES = {
         "role_id": "1521672555042177196",
         "color": 0x1E90FF,
         "redeem_base": "https://genshin.hoyoverse.com/en/gift?code=",
-        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/Genshin.png",
+        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/genshin-custom.png",
     },
     "zzz": {
         "name": "Zenless Zone Zero",
@@ -17,7 +17,7 @@ GAMES = {
         "role_id": "1521672938330394774",
         "color": 0x9B30FF,
         "redeem_base": "https://zenless.hoyoverse.com/redemption?code=",
-        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/zzz.png",
+        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/zzz-custom.png",
     },
     "hsr": {
         "name": "Honkai: Star Rail",
@@ -27,7 +27,7 @@ GAMES = {
         "role_id": "1521672961747058782",
         "color": 0xFFD700,
         "redeem_base": "https://hsr.hoyoverse.com/gift?code=",
-        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/HSR.png",
+        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/hsr-custom.png",
     },
     "wuwa": {
         "open_slug": "wuwa",
@@ -37,7 +37,7 @@ GAMES = {
         "role_id": "1521796934874955826",
         "color": 0x00CED1,
         "redeem_base": None,  # WuWa nie ma redeem strony z URL - kod wpisuje sie w grze
-        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/Wuwa.png",
+        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/wuwa-custom.png",
     },
     "nte": {
         "open_slug": "nte",
@@ -50,7 +50,7 @@ GAMES = {
         "fallback_sources": [
             {"url": "https://mobalytics.gg/neverness-to-everness/redemption-codes", "parser": "mobalytics"},
         ],
-        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/NTE.png",
+        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/nte-custom.png",
     },
     "silver_palace": {
         "name": "Silver Palace",
@@ -60,7 +60,7 @@ GAMES = {
         "role_id": "1583177145830739999",
         "color": 0xB39355,
         "redeem_base": "https://silverpalace.elementagames.com/special/gift/?code=",
-        "icon_url": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ab/53/2d/ab532d4c-7950-9ce0-b6f6-2814953d8805/AppIcon-0-0-1x_U007emarketing-0-4-85-220.png/256x256bb.jpg",
+        "icon_url": "https://raw.githubusercontent.com/viriacci/gacha-codes-checker/main/icons/silver-palace-custom.png",
     },
 }
 
