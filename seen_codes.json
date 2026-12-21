@@ -207,7 +207,9 @@
           null
         ]
       ],
-      "expired": [],
+      "expired": [
+        "SILVERPALACE1214"
+      ],
       "copy_buttons": 1
     }
   },
